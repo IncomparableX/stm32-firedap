@@ -1,0 +1,75 @@
+{
+  "name": "stm32-firedap",
+  "displayName": "STM32 FireDAP",
+  "description": "Use FireDAP with STM32CubeIDE for VS Code on Windows.",
+  "version": "0.2.1",
+  "publisher": "local-lab",
+  "repository": { "type": "git", "url": "https://github.com/IncomparableX/stm32-firedap.git" },
+  "bugs": { "url": "https://github.com/IncomparableX/stm32-firedap/issues" },
+  "engines": { "vscode": "^1.95.0" },
+  "categories": ["Debuggers"],
+  "main": "./extension.js",
+  "extensionDependencies": [
+    "stmicroelectronics.stm32cube-ide-debug-generic-gdbserver",
+    "ms-vscode.cmake-tools"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations:stm32-firedap",
+    "onDebugResolve:stm32-firedap"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": false },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "debuggers": [
+      {
+        "type": "stm32-firedap",
+        "label": "FireDAP CMSIS-DAP",
+        "languages": ["c", "cpp"],
+        "initialConfigurations": [
+          { "name": "FireDAP CMSIS-DAP", "type": "stm32-firedap", "request": "launch" }
+        ]
+      }
+    ],
+    "views": {
+      "debug": [{ "id": "stm32FireDAP.devices", "name": "CMSIS-DAP 设备", "when": "isWindows && workspaceFolderCount != 0" }]
+    },
+    "viewsWelcome": [
+      { "view": "stm32FireDAP.devices", "contents": "未检测到 FireDAP。请将下载器插入 USB。\n[刷新](command:stm32FireDAP.refresh)" }
+    ],
+    "configuration": {
+      "title": "STM32 FireDAP",
+      "properties": {
+        "stm32FireDAP.showDeviceNotifications": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "检测到 FireDAP 下载器时显示通知。"
+        }
+      }
+    },
+    "commands": [
+      { "command": "stm32FireDAP.refresh", "title": "刷新设备", "icon": "$(refresh)" },
+      { "command": "stm32FireDAP.rename", "title": "重命名设备", "icon": "$(edit)" },
+      { "command": "stm32FireDAP.firmware", "title": "查看固件说明", "icon": "$(arrow-circle-down)" },
+      { "command": "stm32FireDAP.identify", "title": "闪烁", "icon": "$(lightbulb)" },
+      { "command": "stm32FireDAP.copySerial", "title": "将序列号复制到剪贴板", "icon": "$(copy)" },
+      { "command": "stm32FireDAP.erase", "title": "整片芯片擦除", "icon": "$(clear-all)" }
+    ],
+    "menus": {
+      "view/title": [
+        { "command": "stm32FireDAP.refresh", "when": "view == stm32FireDAP.devices", "group": "navigation" }
+      ],
+      "view/item/context": [
+        { "command": "stm32FireDAP.rename", "when": "view == stm32FireDAP.devices && viewItem == firedapProbe", "group": "inline@1" },
+        { "command": "stm32FireDAP.firmware", "when": "view == stm32FireDAP.devices && viewItem == firedapProbe", "group": "inline@2" },
+        { "command": "stm32FireDAP.identify", "when": "view == stm32FireDAP.devices && viewItem == firedapProbe", "group": "inline@3" },
+        { "command": "stm32FireDAP.copySerial", "when": "view == stm32FireDAP.devices && viewItem == firedapProbe", "group": "inline@4" },
+        { "command": "stm32FireDAP.erase", "when": "view == stm32FireDAP.devices && viewItem == firedapProbe", "group": "inline@5" }
+      ]
+    }
+  }
+}
