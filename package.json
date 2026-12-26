@@ -4,6 +4,7 @@
   "description": "CMSIS-DAP v1 and v2 support for STM32CubeIDE for VS Code on Windows, including FireDAP.",
   "version": "0.3.1",
   "publisher": "local-lab",
+  "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/IncomparableX/stm32-cmsis-dap.git" },
   "bugs": { "url": "https://github.com/IncomparableX/stm32-cmsis-dap/issues" },
   "engines": { "vscode": "^1.95.0" },

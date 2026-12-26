@@ -2,7 +2,7 @@
 
 STM32 CMSIS-DAP 是 STM32CubeIDE for VS Code 的第三方补充扩展，支持 FireDAP 和符合下列条件的 CMSIS-DAP 下载器。在 VS Code 的「运行和调试」中选择 **STM32 CMSIS-DAP**，扩展会编译当前 STM32CubeMX 工程，找到对应的 `.elf`，再通过选中的下载器烧录并打开调试工具条。使用时无需手动创建或修改 `launch.json`。
 
-[下载最新版 VSIX](https://github.com/IncomparableX/stm32-cmsis-dap/releases/latest)
+[下载最新版 VSIX](https://github.com/IncomparableX/stm32-cmsis-dap/releases/latest) · [更新日志](CHANGELOG.md) · [MIT 许可证](LICENSE)
 
 ## 适用范围
 
@@ -13,6 +13,8 @@ STM32 CMSIS-DAP 是 STM32CubeIDE for VS Code 的第三方补充扩展，支持 F
 | 目标芯片 | STM32F103C8T6，通过 SWD 连接 |
 | 工程 | STM32CubeMX 生成的 CMake 工程，根目录有 `.ioc` 和 `CMakeLists.txt` |
 | 扩展依赖 | STM32CubeIDE for VS Code 提供的 Generic GDB Server，以及 CMake Tools |
+
+已用普通 FireDAP 和 STM32F103C8T6 实板验证编译、烧录、回读校验以及在 `main()` 暂停。其他 v1、v2 下载器已覆盖识别和选择逻辑测试，型号兼容性以实测为准。
 
 ## 安装与使用
 
@@ -42,12 +44,29 @@ STM32 CMSIS-DAP 是 STM32CubeIDE for VS Code 的第三方补充扩展，支持 F
 - **找不到 `.elf`。** 确认打开的是工程根目录，并检查 CMake 的构建预设和编译输出。编译失败时扩展会取消下载。
 - **首次下载 OpenOCD 失败。** 确认电脑可访问 GitHub Releases，再重新启动调试。
 
-## 本地打包与反馈
+## 技术栈
 
-安装 Node.js 后，在项目根目录运行以下命令即可生成 `.vsix`。
+| 环节 | 技术与实现 |
+| --- | --- |
+| VS Code 界面 | JavaScript、Node.js、VS Code Extension API。[`extension.js`](extension.js) 提供设备列表、通知和动态调试配置 |
+| Windows 设备识别 | Windows PowerShell 启动扫描进程。[`probes.js`](probes.js) 管理扫描与设备选择，[`windows-probes.cs`](windows-probes.cs) 通过 C# P/Invoke 调用 Windows Configuration Manager、HID 和 WinUSB API |
+| 工程构建 | CMake Tools 根据当前预设编译 STM32CubeMX 工程，STM32Cube 扩展提供对应的 `.elf` 路径 |
+| 烧录与调试 | STM32Cube Generic GDB Server 启动 Arm GDB 与 xPack OpenOCD。[`openocd.js`](openocd.js) 负责获取 OpenOCD、生成连接参数和执行下载器操作，OpenOCD 通过 CMSIS-DAP 和 SWD 访问目标芯片 |
+| 测试与打包 | Node.js `node:test` 执行[回归测试](test/probes.test.js)，`@vscode/vsce` 生成 VSIX 安装包 |
+
+## 本地验证与打包
+
+安装 Node.js 后，在项目根目录运行以下命令。
 
 ```powershell
-npx --yes @vscode/vsce package --skip-license -o stm32-cmsis-dap.vsix
+node --test
+npx --yes @vscode/vsce package -o stm32-cmsis-dap.vsix
 ```
 
-版本变化见 [CHANGELOG.md](CHANGELOG.md)。报告问题时请附上 Windows、VS Code 和扩展版本、芯片型号及相关调试输出，提交前请遮盖序列号等个人设备信息。 [提交问题](https://github.com/IncomparableX/stm32-cmsis-dap/issues)
+## 问题反馈
+
+报告问题时请附上 Windows、VS Code 和扩展版本、芯片型号及相关调试输出，提交前请遮盖序列号等个人设备信息。 [提交问题](https://github.com/IncomparableX/stm32-cmsis-dap/issues)
+
+## 许可证
+
+本仓库的扩展源码采用 [MIT 许可证](LICENSE)。OpenOCD 和 STM32Cube 等第三方工具及扩展适用各自的许可证。
