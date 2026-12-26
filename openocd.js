@@ -68,14 +68,18 @@ async function findOpenOcd(storage) {
 }
 
 function probeArguments(tool, probe) {
-  return [
+  const args = [
     '-s', tool.scripts,
     '-f', 'interface/cmsis-dap.cfg',
-    '-c', 'cmsis-dap backend hid',
-    '-c', 'cmsis-dap vid_pid 0x0416 0x5021',
-    '-c', `adapter serial ${probe.serial}`,
-    '-c', 'transport select swd'
+    '-c', `cmsis-dap backend ${probe.backend}`,
+    '-c', `cmsis-dap vid_pid 0x${probe.vid} 0x${probe.pid}`
   ];
+  if (probe.selectorSerial) args.push('-c', `adapter serial ${probe.selectorSerial}`);
+  if (probe.backend === 'usb_bulk' && probe.usbInterface !== undefined) {
+    args.push('-c', `cmsis-dap usb interface ${probe.usbInterface}`);
+  }
+  args.push('-c', 'transport select swd');
+  return args;
 }
 
 async function runProbe(tool, probe, commands, withTarget = false) {

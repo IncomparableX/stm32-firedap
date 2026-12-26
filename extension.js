@@ -5,40 +5,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
-const { execFile } = require('node:child_process');
-const { promisify } = require('node:util');
 const { ensureOpenOcd, findOpenOcd, probeArguments, readProbeDetails, blinkProbe, eraseProbeTarget } = require('./openocd');
-
-const exec = promisify(execFile);
+const { createProbeDiscovery, selectConnectedProbe } = require('./probes');
 const type = 'stm32-firedap';
-const deviceName = 'FireDAP CMSIS-DAP';
-const deviceIdPattern = /^USB\\VID_0416&PID_5021\\([\w&-]+)$/i;
-const usbQuery = `
-$ErrorActionPreference = 'Stop'
-$filter = "Present = TRUE AND DeviceID LIKE 'USB%VID_0416%PID_5021%'"
-Get-CimInstance Win32_PnPEntity -Filter $filter | ForEach-Object { $_.DeviceID }
-`;
-
-async function detectProbes() {
-  const shell = path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  const { stdout } = await exec(shell, ['-NoProfile', '-NonInteractive', '-Command', usbQuery], {
-    windowsHide: true,
-    timeout: 7000
-  });
-  return [...new Set(stdout.trim().split(/\r?\n/))].flatMap(id => {
-    const serial = deviceIdPattern.exec(id)?.[1];
-    return serial ? [{ id, serial }] : [];
-  });
-}
-
-function configuration(probe) {
-  return {
-    type,
-    request: 'launch',
-    name: probe ? `${deviceName} (${probe.serial})` : deviceName,
-    probeId: probe?.id
-  };
-}
 
 async function projectFolder(folder) {
   const folders = vscode.workspace.workspaceFolders ?? [];
@@ -70,7 +39,7 @@ function availablePort() {
   });
 }
 
-async function prepareDebug(folder, probe, tool, output) {
+async function prepareDebug(folder, getProbe, tool, output) {
   const cwd = folder.uri.fsPath;
   if (!(await vscode.workspace.saveAll(false))) throw new Error('保存工程失败，已取消下载。');
   const buildResult = await vscode.commands.executeCommand('cmake.build', folder);
@@ -94,12 +63,13 @@ async function prepareDebug(folder, probe, tool, output) {
     gdb = path.join(root, versions[0] ?? '', 'bin', 'arm-none-eabi-gdb.exe');
   }
   await fs.access(gdb);
+  const probe = await getProbe();
   const port = await availablePort();
-  output.appendLine(`准备下载 ${program}，下载器 ${probe.serial}`);
+  output.appendLine(`准备下载 ${program}，下载器 ${probe.name} (${probe.model}) ${probe.serial}`);
   return {
     type: 'stgdbtarget',
     request: 'launch',
-    name: `${deviceName} · ${path.basename(program)}`,
+    name: `${probe.name} · ${path.basename(program)}`,
     cwd,
     gdb,
     program,
@@ -130,7 +100,8 @@ async function prepareDebug(folder, probe, tool, output) {
 function activate(context) {
   if (process.platform !== 'win32' || process.arch !== 'x64') return;
 
-  const output = vscode.window.createOutputChannel('STM32 FireDAP');
+  const output = vscode.window.createOutputChannel('STM32 CMSIS-DAP');
+  const discovery = createProbeDiscovery(message => output.appendLine(message));
   const changes = new vscode.EventEmitter();
   let probes = [];
   let scan;
@@ -141,8 +112,10 @@ function activate(context) {
   const details = new Map();
   const sessions = new Set();
   const aliasKey = probe => `alias.${probe.id.toUpperCase()}`;
-  const labelFor = probe => context.globalState.get(aliasKey(probe), deviceName);
-  const serialFor = probe => details.get(probe.id)?.serial ?? probe.serial;
+  const labelFor = probe => context.globalState.get(aliasKey(probe), probe.name);
+  const serialFor = probe => details.get(probe.id)?.serial || probe.serial;
+  const transportFor = probe => probe.backend === 'usb_bulk' ? 'v2 · WinUSB' : 'v1 · HID';
+  const pickDetails = probe => `${serialFor(probe) || probe.instance} · ${transportFor(probe)}`;
   const view = vscode.window.createTreeView('stm32FireDAP.devices', {
     treeDataProvider: {
       onDidChangeTreeData: changes.event,
@@ -150,15 +123,15 @@ function activate(context) {
       getTreeItem: probe => {
         const item = new vscode.TreeItem(labelFor(probe));
         item.id = probe.id;
-        item.description = '野火';
+        item.description = probe.kind === 'firedap' ? probe.vendor : transportFor(probe);
         const info = details.get(probe.id);
         const firmware = info?.firmware ?? (info?.protocol ? `未报告（DAP 协议 ${info.protocol}）` : '未读取');
         const tooltip = new vscode.MarkdownString();
-        tooltip.appendMarkdown([
-          '设备详情：', '产品 ID：0x5021', `序列 ID：${serialFor(probe)}`, `固件：${firmware}`
-        ].join('  \n'));
+        tooltip.appendMarkdown(`设备详情：  \n产品 ID：0x${probe.pid}  \n序列 ID：`);
+        tooltip.appendText(serialFor(probe) || '未报告');
+        tooltip.appendMarkdown(`  \n固件：${firmware}  \n接口：${transportFor(probe)}`);
         item.tooltip = tooltip;
-        item.contextValue = 'firedapProbe';
+        item.contextValue = probe.kind === 'firedap' ? 'firedapProbe' : 'cmsisDapProbe';
         item.iconPath = new vscode.ThemeIcon('plug');
         return item;
       }
@@ -171,7 +144,7 @@ function activate(context) {
     const open = '打开“设备和开发板”视图';
     const mute = '不再显示';
     const choice = await vscode.window.showInformationMessage(
-      `检测到设备：${labelFor(probe)}（野火）`, open, mute);
+      `检测到设备：${labelFor(probe)}（${probe.vendor || transportFor(probe)}）`, open, mute);
     if (choice === open) await vscode.commands.executeCommand('stm32FireDAP.devices.focus');
     if (choice === mute) await settings.update('showDeviceNotifications', false, vscode.ConfigurationTarget.Global);
   }
@@ -185,7 +158,7 @@ function activate(context) {
       if (!installed || !probes.includes(probe) || deviceActionRunning || sessions.size) return;
       let info;
       try {
-        info = await readProbeDetails(installed, probe);
+        info = await readProbeDetails(installed, selectConnectedProbe(probes, probe.id));
       } catch (error) {
         output.appendLine(`读取设备详情失败：${error.message}`);
       }
@@ -198,11 +171,13 @@ function activate(context) {
 
   async function refresh() {
     if (scan) return scan;
-    scan = detectProbes().then(found => {
+    scan = discovery.scan().then(found => {
       const added = found.filter(probe => !probes.some(previous => previous.id === probe.id));
-      const changed = added.length || found.length !== probes.length;
+      const changed = JSON.stringify(probes) !== JSON.stringify(found);
       for (const id of details.keys()) {
-        if (!found.some(probe => probe.id === id)) details.delete(id);
+        const current = found.find(probe => probe.id === id);
+        const previous = probes.find(probe => probe.id === id);
+        if (!current || current.backend !== previous?.backend || current.modelCount !== previous?.modelCount) details.delete(id);
       }
       if (changed) probes = found;
       scanError = undefined;
@@ -214,7 +189,7 @@ function activate(context) {
     }).catch(error => {
       if (!scanError) output.appendLine(`设备检测失败：${error.message}`);
       scanError = error;
-      view.message = '无法读取 Windows USB 设备。请查看 STM32 FireDAP 输出。';
+      view.message = '无法读取 Windows USB 设备。请查看 STM32 CMSIS-DAP 输出。';
       return undefined;
     }).finally(() => { scan = undefined; });
     return scan;
@@ -229,10 +204,10 @@ function activate(context) {
       return connected;
     }
     if (found.length === 1) return found[0];
-    if (!found.length) throw new Error('未检测到 FireDAP 下载器。');
+    if (!found.length) throw new Error('未检测到 CMSIS-DAP 下载器。');
     const choice = await vscode.window.showQuickPick(found.map(probe => ({
-      label: labelFor(probe), description: serialFor(probe), probe
-    })), { placeHolder: '选择 FireDAP 下载器' });
+      label: labelFor(probe), description: pickDetails(probe), probe
+    })), { placeHolder: '选择 CMSIS-DAP 下载器' });
     return choice?.probe;
   }
 
@@ -241,8 +216,8 @@ function activate(context) {
     output.appendLine(String(diagnostic));
     const message = /TARGET_MISMATCH/.test(diagnostic)
       ? '实板芯片与当前支持的 STM32F103C8T6 不匹配，已取消擦除。'
-      : error.stderr ? '设备操作失败。请查看「STM32 FireDAP」输出。' : error.message;
-    void vscode.window.showErrorMessage(`FireDAP：${message}`);
+      : error.stderr ? '设备操作失败。请查看「STM32 CMSIS-DAP」输出。' : error.message;
+    void vscode.window.showErrorMessage(`CMSIS-DAP：${message}`);
   }
 
   function deviceCommand(command, action) {
@@ -266,9 +241,11 @@ function activate(context) {
       return await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title }, async progress => {
         const tool = await ensureOpenOcd(context.globalStorageUri.fsPath, message => progress.report({ message }));
         const connected = await refresh();
-        if (!connected?.some(found => found.id === probe.id)) throw new Error('所选下载器已经断开。');
-        if (requireSingleProbe && connected.length !== 1) throw new Error('请只连接要擦除的 FireDAP 下载器。');
-        return action(tool, probe);
+        const selected = selectConnectedProbe(connected, probe.id);
+        if (requireSingleProbe && (selected.kind !== 'firedap' || connected.length !== 1)) {
+          throw new Error('请只连接要擦除的 FireDAP 下载器。');
+        }
+        return action(tool, selected);
       });
     } finally {
       deviceActionRunning = false;
@@ -277,7 +254,7 @@ function activate(context) {
 
   async function resolveDebugConfiguration(folder, config) {
     if (launching || deviceActionRunning || sessions.size || vscode.debug.activeDebugSession?.configuration?.serverExe === 'openocd.exe') {
-      void vscode.window.showWarningMessage('请先结束当前设备操作或 OpenOCD 调试，再启动 FireDAP。');
+      void vscode.window.showWarningMessage('请先结束当前设备操作或 OpenOCD 调试，再启动 CMSIS-DAP。');
       return undefined;
     }
     launching = true;
@@ -286,41 +263,44 @@ function activate(context) {
       const project = await projectFolder(folder);
       const found = await refresh();
       if (!found) throw new Error('无法读取 Windows USB 设备。');
-      let probe = config.probeId ? found.find(value => value.id === config.probeId) : found[0];
-      if (!probe) throw new Error('未检测到所选 FireDAP。请检查 USB 连接后重试。');
+      let probe = config.probeId ? selectConnectedProbe(found, config.probeId) : found[0];
+      if (!probe) throw new Error('未检测到 CMSIS-DAP 下载器。请检查 USB 连接后重试。');
       if (!config.probeId && found.length > 1) {
         const choice = await vscode.window.showQuickPick(found.map(value => ({
-          label: labelFor(value), description: serialFor(value), probe: value
-        })), { placeHolder: '选择用于下载的 FireDAP' });
+          label: labelFor(value), description: pickDetails(value), probe: value
+        })), { placeHolder: '选择用于下载的 CMSIS-DAP 下载器' });
         if (!choice) return undefined;
         probe = choice.probe;
       }
+      selectConnectedProbe(found, probe.id);
       return await vscode.window.withProgress({
         location: vscode.ProgressLocation.Notification,
-        title: 'FireDAP · 准备下载并调试'
+        title: 'CMSIS-DAP · 准备下载并调试'
       }, async progress => {
         const tool = await ensureOpenOcd(context.globalStorageUri.fsPath,
           message => progress.report({ message }));
         progress.report({ message: '生成当前工程并确定下载文件' });
-        return prepareDebug(project, probe, tool, output);
+        return prepareDebug(project, async () => selectConnectedProbe(await refresh(), probe.id), tool, output);
       });
     } catch (error) {
       output.appendLine(error.stack ?? String(error));
-      void vscode.window.showErrorMessage(`FireDAP：${error.message}`);
+      void vscode.window.showErrorMessage(`CMSIS-DAP：${error.message}`);
       return undefined;
     } finally {
       launching = false;
     }
   }
 
-  context.subscriptions.push(output, changes, view,
+  context.subscriptions.push(output, discovery, changes, view,
     vscode.debug.onDidStartDebugSession(session => {
       if (session.configuration.serverExe === 'openocd.exe') sessions.add(session.id);
     }),
     vscode.debug.onDidTerminateDebugSession(session => sessions.delete(session.id)),
     vscode.debug.registerDebugConfigurationProvider(type, { resolveDebugConfiguration }),
     vscode.debug.registerDebugConfigurationProvider(type, {
-      provideDebugConfigurations: async () => (await refresh() ?? []).map(configuration)
+      provideDebugConfigurations: async () => (await refresh() ?? []).map(probe => ({
+        type, request: 'launch', name: `${labelFor(probe)} (${pickDetails(probe)})`, probeId: probe.id
+      }))
     }, vscode.DebugConfigurationProviderTriggerKind.Dynamic),
     vscode.commands.registerCommand('stm32FireDAP.refresh', async () => {
       details.clear();
@@ -340,16 +320,18 @@ function activate(context) {
     vscode.commands.registerCommand('stm32FireDAP.firmware', () =>
       vscode.env.openExternal(vscode.Uri.parse('https://doc.embedfire.com/stm32_products/must_read/zh/latest/doc/quickstart/DAP/DAP.html'))),
     deviceCommand('identify', async probe => {
-      await runDeviceAction(probe, '正在闪烁 FireDAP 指示灯', blinkProbe);
+      await runDeviceAction(probe, '正在闪烁下载器指示灯', blinkProbe);
       void vscode.window.showInformationMessage('已发送闪烁指令。请查看下载器的状态灯。');
     }),
     deviceCommand('copySerial', async probe => {
       await metadataRead;
-      await vscode.env.clipboard.writeText(serialFor(probe));
+      const serial = serialFor(probe);
+      if (!serial) throw new Error('此下载器没有报告序列号。');
+      await vscode.env.clipboard.writeText(serial);
       void vscode.window.showInformationMessage('序列号已复制到剪贴板。');
     }),
     deviceCommand('erase', async probe => {
-      if ((await refresh())?.length !== 1) throw new Error('请只连接要擦除的 FireDAP 下载器。');
+      if (probe.kind !== 'firedap' || (await refresh())?.length !== 1) throw new Error('请只连接要擦除的 FireDAP 下载器。');
       const confirm = '确认擦除';
       const choice = await vscode.window.showWarningMessage('整片芯片擦除', {
         modal: true,
