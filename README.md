@@ -26,6 +26,12 @@ STM32 CMSIS-DAP 是 STM32CubeIDE for VS Code 的第三方补充扩展，支持 F
 
 首次烧录调试需要联网获取 [xPack OpenOCD 0.12.0-7](https://github.com/xpack-dev-tools/openocd-xpack/releases/tag/v0.12.0-7)。扩展校验 SHA-256 后将工具保存到自己的 VS Code 存储目录。同一台电脑的同一 VS Code 配置文件可在多个工程中共用这份工具。
 
+### 使用截图
+
+![VS Code 的运行和调试面板，左侧 CMSIS-DAP 设备列表已识别 FireDAP](docs/images/vscode-device-detection.png)
+
+图中左侧「CMSIS-DAP 设备」已列出 **FireDAP CMSIS-DAP**。使用本扩展时，在这里确认下载器已连接，再点击上方的「运行和调试」。底部控制台保留了上一次调试会话的日志。 [查看原尺寸截图](docs/images/vscode-device-detection.png)
+
 ## 设备操作
 
 | 操作 | 行为 |
@@ -39,6 +45,7 @@ STM32 CMSIS-DAP 是 STM32CubeIDE for VS Code 的第三方补充扩展，支持 F
 ## 常见问题
 
 - **能看到下载器，但无法启动调试。** 设备列表反映的是 USB 连接。检查目标板供电、SWDIO、SWCLK 和共地，再查看「调试控制台」或「输出 → STM32 CMSIS-DAP」。
+- **CMSIS-DAP 已识别，官方设备列表仍显示「未检测到设备」。** 使用本扩展时，以独立的「CMSIS-DAP 设备」列表为准。
 - **能看到多台同型号下载器，但无法选定。** 设备未报告可用于区分的序列号时，请只保留要使用的同型号下载器，避免把程序写到另一块板。
 - **Windows 能看到 USB 设备，但扩展没有显示。** v1 需要设备正确报告 CMSIS-DAP HID 产品名，v2 需要固件和驱动注册标准 CMSIS-DAP WinUSB 接口。不同硬件和驱动版本的兼容性以实测为准。
 - **找不到 `.elf`。** 确认打开的是工程根目录，并检查 CMake 的构建预设和编译输出。编译失败时扩展会取消下载。
